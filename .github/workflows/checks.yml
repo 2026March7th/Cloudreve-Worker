@@ -19,7 +19,6 @@
 #     stale            nag/close abandoned issues & PRs
 #     secret-scan      Mondays only
 #     codeql           Mondays only
-#     sync-frontend    every 3rd day: bump the pinned upstream frontend commit
 #   workflow_dispatch
 #     node-matrix      22 / 24 / 26 compatibility matrix (opt-in input)
 #     sync-frontend    opt-in input, optional dry run
@@ -38,7 +37,7 @@ on:
     types: [opened, edited, reopened]
   schedule:
     # Daily 02:30 UTC. Jobs below check the calendar themselves:
-    # secret-scan and codeql run on Mondays, sync-frontend every 3rd day.
+    # secret-scan and codeql run on Mondays.
     - cron: '30 2 * * *'
   workflow_dispatch:
     inputs:
@@ -470,9 +469,9 @@ jobs:
             Closed for inactivity. The change itself was not rejected; open a fresh PR whenever you want to pick it back up.
 
   # -------------------------------------------------------------------------
-  # Upstream frontend sync (schedule: every 3rd day / dispatch)
+  # Upstream frontend sync (manual dispatch only)
   #
-  # Every 3 days, compare the pinned cloudreve/frontend commit with master.
+  # When explicitly requested, compare the pinned cloudreve/frontend commit with master.
   # Same pin → no-op (the common case, zero cost). New commit → bump the pin,
   # commit with [skip ci], dispatch ci.yml.
   #
@@ -483,32 +482,17 @@ jobs:
   # -------------------------------------------------------------------------
   sync-frontend:
     name: Sync upstream frontend
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_frontend == true)
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_frontend == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Job-level `if` cannot read the calendar; the gate lives here.
-      - name: Every 3rd day?
-        id: when
-        if: github.event_name == 'schedule'
-        # Mirrors the old cron `*/3`: days 1, 4, 7, ... of the month.
-        run: |
-          if [ $(( $(date -u +%-d) % 3 )) = "1" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Frontend sync runs every 3rd day; skipping today"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: steps.when.outputs.run != 'false'
         with:
           ref: main
           fetch-depth: 1
 
       - name: Read current pin
         id: pin
-        if: steps.when.outputs.run != 'false'
         run: |
           CUR=$(grep -oP "const COMMIT = '\K[0-9a-f]{40}" scripts/fetch-frontend.mjs | head -1)
           echo "current=$CUR" >> "$GITHUB_OUTPUT"
@@ -516,7 +500,6 @@ jobs:
 
       - name: Fetch upstream latest commit
         id: upstream
-        if: steps.when.outputs.run != 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -534,7 +517,6 @@ jobs:
 
       - name: Decide whether to update
         id: decide
-        if: steps.when.outputs.run != 'false'
         run: |
           CUR="${{ steps.pin.outputs.current }}"
           NEW="${{ steps.upstream.outputs.sha }}"
@@ -581,7 +563,6 @@ jobs:
           echo "✅ Dispatched ci.yml (ensures frontend bundle first, then build/test/deploy)"
 
       - name: Result
-        if: steps.when.outputs.run != 'false'
         run: |
           {
             echo '## Upstream frontend sync'
